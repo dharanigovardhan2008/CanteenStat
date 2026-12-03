@@ -9,7 +9,32 @@ import {
 } from './canteen-math';
 import { computeAnalyticsReport, computeDescriptiveStats, pearsonCorrelation, adjustCensoredDemand } from './analytics-engine';
 import { buildPrintableReceiptHtml, buildStandaloneReceiptDocument } from './receipt-format';
+import {
+  addLocalDemoMember,
+  closeDayLocalDemo,
+  isJsonResponse,
+  loadLocalDemoWorkspace,
+  reopenDayLocalDemo,
+  resetLocalDemoWorkspace,
+  startDayLocalDemo,
+  submitLocalDemoBill,
+  upsertLocalDemoProduct,
+  type StorageLike,
+} from './demo-store';
 import { buildDemoSeedWorkspace } from './seed-data';
+
+function createMemoryStorage(): StorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
 
 test('calculateBillTotals applies discount before tax accurately', () => {
   const totals = calculateBillTotals(
@@ -173,4 +198,85 @@ test('receipt-format builds escaped printable HTML and standalone receipt docume
   const docHtml = buildStandaloneReceiptDocument(sampleBill, ws.canteen);
   assert.ok(docHtml.includes('<!doctype html>'));
   assert.ok(docHtml.includes('window.print()'));
+});
+
+test('local demo store seeds, persists bills/products/day-lifecycle, and validates JSON responses', () => {
+  assert.equal(
+    isJsonResponse({ ok: true, headers: new Headers({ 'content-type': 'application/json' }) }),
+    true
+  );
+  assert.equal(
+    isJsonResponse({ ok: true, headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }) }),
+    false
+  );
+  assert.equal(
+    isJsonResponse({ ok: false, headers: new Headers({ 'content-type': 'application/json' }) }),
+    false
+  );
+
+  const storage = createMemoryStorage();
+  const seeded = loadLocalDemoWorkspace('2026-12-02', storage);
+  assert.equal(seeded.products.length, 10);
+  assert.equal(seeded.dayClosings.length, 46);
+
+  const { product, workspace: wsAfterProd } = upsertLocalDemoProduct(
+    seeded,
+    { name: 'Iced Tea', category: 'Beverages', price: 35, type: 'STOCK', stockQty: 25 },
+    storage
+  );
+  assert.equal(wsAfterProd.products.length, 11);
+  assert.equal(product.stockQty, 25);
+
+  const billRes = submitLocalDemoBill(
+    wsAfterProd,
+    {
+      date: '2026-12-02',
+      paymentMode: 'UPI',
+      discount: 0,
+      cart: [{ productId: product.id, qty: 2 }],
+      cashierName: 'Arjun',
+      cashierUid: 'u1',
+    },
+    storage
+  );
+  assert.equal(billRes.workspace.products.find((p) => p.id === product.id)!.stockQty, 23);
+
+  const closedRes = closeDayLocalDemo(billRes.workspace, '2026-12-02', storage);
+  assert.equal(
+    closedRes.workspace.dayClosings.find((c) => c.date === '2026-12-02')!.status,
+    'CLOSED'
+  );
+
+  const reopenedRes = reopenDayLocalDemo(closedRes.workspace, '2026-12-02', storage);
+  assert.equal(
+    reopenedRes.workspace.dayClosings.find((c) => c.date === '2026-12-02')!.status,
+    'OPEN'
+  );
+
+  const withMenu = startDayLocalDemo(
+    reopenedRes.workspace,
+    '2026-12-02',
+    [{ productId: 'prod_biriyani', producedQty: 90 }],
+    storage
+  );
+  assert.equal(
+    withMenu.dailyMenus.find((m) => m.date === '2026-12-02' && m.productId === 'prod_biriyani')!
+      .producedQty,
+    90
+  );
+
+  const withStaff = addLocalDemoMember(
+    withMenu,
+    { name: 'Kiran', email: 'kiran@campus.edu', role: 'cashier' },
+    storage
+  );
+  assert.equal(withStaff.members.length, 4);
+
+  // Reloading from storage preserves edits
+  const reloaded = loadLocalDemoWorkspace('2026-12-02', storage);
+  assert.equal(reloaded.products.length, 11);
+
+  // Reset restores baseline
+  const reset = resetLocalDemoWorkspace('2026-12-02', storage);
+  assert.equal(reset.products.length, 10);
 });

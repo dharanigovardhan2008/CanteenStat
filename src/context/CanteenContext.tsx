@@ -28,6 +28,21 @@ import {
   validateAndApplyBill,
 } from '../lib/canteen-math';
 import { computeAnalyticsReport } from '../lib/analytics-engine';
+import {
+  addLocalDemoMember,
+  closeDayLocalDemo,
+  deleteLocalDemoProduct,
+  isJsonResponse,
+  loadLocalDemoWorkspace,
+  removeLocalDemoMember,
+  reopenDayLocalDemo,
+  resetLocalDemoWorkspace,
+  startDayLocalDemo,
+  submitLocalDemoBill,
+  toggleLocalDemoMember,
+  updateLocalDemoSettings,
+  upsertLocalDemoProduct,
+} from '../lib/demo-store';
 import { getTodayDateString } from '../lib/seed-data';
 import type {
   AnalyticsReport,
@@ -103,6 +118,7 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const todayDate = useMemo(() => getTodayDateString(), []);
   const workspaceRef = React.useRef<CanteenWorkspaceState | null>(null);
   workspaceRef.current = workspace;
+  const demoBackendRef = React.useRef<'server' | 'local'>('server');
 
   const pushToast = useCallback((text: string, tone: ToastMessage['tone'] = 'info') => {
     const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -123,35 +139,29 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ workspace: target, todayDate }),
         });
-        if (res.ok) {
+        if (isJsonResponse(res)) {
           const data = (await res.json()) as AnalyticsReport;
-          setAnalytics(data);
-        } else {
-          setAnalytics(
-            computeAnalyticsReport({
-              products: target.products,
-              dailyMenus: target.dailyMenus,
-              bills: target.bills,
-              wasteRecords: target.wasteRecords,
-              todayDate,
-              analyticsSource: 'fallback',
-            })
-          );
+          if (data && Array.isArray(data.dailySeries)) {
+            setAnalytics(data);
+            return;
+          }
         }
       } catch {
-        setAnalytics(
-          computeAnalyticsReport({
-            products: target.products,
-            dailyMenus: target.dailyMenus,
-            bills: target.bills,
-            wasteRecords: target.wasteRecords,
-            todayDate,
-            analyticsSource: 'fallback',
-          })
-        );
+        // Fall through to local statistical engine when /api/analytics/run is unavailable
       } finally {
         setAnalyticsLoading(false);
       }
+
+      setAnalytics(
+        computeAnalyticsReport({
+          products: target.products,
+          dailyMenus: target.dailyMenus,
+          bills: target.bills,
+          wasteRecords: target.wasteRecords,
+          todayDate,
+          analyticsSource: 'fallback',
+        })
+      );
     },
     [todayDate]
   );
@@ -159,9 +169,25 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const launchDemoWorkspace = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/demo/workspace');
-      if (!res.ok) throw new Error('Could not load demo workspace');
-      const ws = (await res.json()) as CanteenWorkspaceState;
+      let ws: CanteenWorkspaceState | null = null;
+      try {
+        const res = await fetch('/api/demo/workspace');
+        if (isJsonResponse(res)) {
+          const parsed = (await res.json()) as CanteenWorkspaceState;
+          if (parsed && parsed.canteen && Array.isArray(parsed.products)) {
+            ws = parsed;
+            demoBackendRef.current = 'server';
+          }
+        }
+      } catch {
+        // Server API unavailable (e.g. static Vercel hosting); use local browser demo store
+      }
+
+      if (!ws) {
+        demoBackendRef.current = 'local';
+        ws = loadLocalDemoWorkspace(todayDate);
+      }
+
       setWorkspace(ws);
       setAuthMode('demo');
       setUserRole('owner');
@@ -172,17 +198,28 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [pushToast, refreshAnalytics]);
+  }, [pushToast, refreshAnalytics, todayDate]);
 
   const resetDemoWorkspace = useCallback(async () => {
-    const res = await fetch('/api/demo/reset', { method: 'POST' });
-    if (res.ok) {
-      const ws = (await res.json()) as CanteenWorkspaceState;
-      setWorkspace(ws);
-      await refreshAnalytics(ws);
-      pushToast('Demo canteen reset to 45-day seeded baseline.', 'success');
+    let ws: CanteenWorkspaceState | null = null;
+    if (demoBackendRef.current === 'server') {
+      try {
+        const res = await fetch('/api/demo/reset', { method: 'POST' });
+        if (isJsonResponse(res)) {
+          ws = (await res.json()) as CanteenWorkspaceState;
+        }
+      } catch {
+        // Fall back to local reset
+      }
     }
-  }, [pushToast, refreshAnalytics]);
+    if (!ws) {
+      demoBackendRef.current = 'local';
+      ws = resetLocalDemoWorkspace(todayDate);
+    }
+    setWorkspace(ws);
+    await refreshAnalytics(ws);
+    pushToast('Demo canteen reset to 45-day seeded baseline.', 'success');
+  }, [pushToast, refreshAnalytics, todayDate]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -300,18 +337,36 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const createOrUpdateProduct: CanteenContextValue['createOrUpdateProduct'] = async (data) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const url = data.id ? `/api/demo/products/${data.id}` : '/api/demo/products';
-      const method = data.id ? 'PUT' : 'POST';
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save product');
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const url = data.id ? `/api/demo/products/${data.id}` : '/api/demo/products';
+          const method = data.id ? 'PUT' : 'POST';
+          const res = await fetch(url, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(data),
+          });
+          const hasJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+          if (hasJson) {
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Failed to save product');
+            setWorkspace(json.workspace);
+            pushToast(data.id ? `Updated ${data.name}.` : `Added ${data.name}.`, 'success');
+            await refreshAnalytics(json.workspace);
+            return;
+          }
+        } catch (err: any) {
+          if (err && !(err instanceof TypeError) && !String(err.message || '').includes('JSON')) {
+            throw err;
+          }
+        }
+        demoBackendRef.current = 'local';
+      }
+
+      const localRes = upsertLocalDemoProduct(workspace, data);
+      setWorkspace(localRes.workspace);
       pushToast(data.id ? `Updated ${data.name}.` : `Added ${data.name}.`, 'success');
-      await refreshAnalytics(json.workspace);
+      await refreshAnalytics(localRes.workspace);
       return;
     }
 
@@ -351,11 +406,25 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const deleteProduct = async (productId: string) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch(`/api/demo/products/${productId}`, { method: 'DELETE' });
-      const json = await res.json();
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch(`/api/demo/products/${productId}`, { method: 'DELETE' });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            pushToast('Product removed.', 'info');
+            await refreshAnalytics(json.workspace);
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      const nextWs = deleteLocalDemoProduct(workspace, productId);
+      setWorkspace(nextWs);
       pushToast('Product removed.', 'info');
-      await refreshAnalytics(json.workspace);
+      await refreshAnalytics(nextWs);
       return;
     }
     await removeCloudProduct(workspace.canteen.id, productId);
@@ -371,14 +440,30 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const saveStartDayMenu: CanteenContextValue['saveStartDayMenu'] = async (items) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/start-day', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: todayDate, items }),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to start day');
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/start-day', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ date: todayDate, items }),
+          });
+          const hasJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+          if (hasJson) {
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Failed to start day');
+            setWorkspace(json.workspace);
+            pushToast('Today’s menu opened for billing.', 'success');
+            return;
+          }
+        } catch (err: any) {
+          if (err && !(err instanceof TypeError) && !String(err.message || '').includes('JSON')) {
+            throw err;
+          }
+        }
+        demoBackendRef.current = 'local';
+      }
+      const nextWs = startDayLocalDemo(workspace, todayDate, items);
+      setWorkspace(nextWs);
       pushToast('Today’s menu opened for billing.', 'success');
       return;
     }
@@ -443,27 +528,55 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
     const cashierUid = firebaseUser?.uid || workspace.canteen.ownerId;
 
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/bills', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          date: todayDate,
-          paymentMode,
-          discount,
-          cart,
-          cashierName,
-          cashierUid,
-        }),
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/bills', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              date: todayDate,
+              paymentMode,
+              discount,
+              cart,
+              cashierName,
+              cashierUid,
+            }),
+          });
+          const hasJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+          if (hasJson) {
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Failed to save bill');
+            setWorkspace(json.workspace);
+            if (json.newlySoldOutProductIds?.length) {
+              pushToast('Item sold out and marked unavailable.', 'info');
+            } else {
+              pushToast(`Bill ${json.bill.billNumber} saved.`, 'success');
+            }
+            return json.bill as Bill;
+          }
+        } catch (err: any) {
+          if (err && !(err instanceof TypeError) && !String(err.message || '').includes('JSON')) {
+            throw err;
+          }
+        }
+        demoBackendRef.current = 'local';
+      }
+
+      const localRes = submitLocalDemoBill(workspace, {
+        date: todayDate,
+        paymentMode,
+        discount,
+        cart,
+        cashierName,
+        cashierUid,
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to save bill');
-      setWorkspace(json.workspace);
-      if (json.newlySoldOutProductIds?.length) {
+      setWorkspace(localRes.workspace);
+      if (localRes.newlySoldOutProductIds.length) {
         pushToast('Item sold out and marked unavailable.', 'info');
       } else {
-        pushToast(`Bill ${json.bill.billNumber} saved.`, 'success');
+        pushToast(`Bill ${localRes.bill.billNumber} saved.`, 'success');
       }
-      return json.bill as Bill;
+      return localRes.bill;
     }
 
     const nowIso = new Date().toISOString();
@@ -530,14 +643,28 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const confirmCloseDay = async () => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/close-day', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: todayDate }),
-      });
-      const json = await res.json();
-      setWorkspace(json.workspace);
-      await refreshAnalytics(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/close-day', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ date: todayDate }),
+          });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            await refreshAnalytics(json.workspace);
+            pushToast('Day closed, waste recorded, and analytics updated.', 'success');
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      const localRes = closeDayLocalDemo(workspace, todayDate);
+      setWorkspace(localRes.workspace);
+      await refreshAnalytics(localRes.workspace);
       pushToast('Day closed, waste recorded, and analytics updated.', 'success');
       return;
     }
@@ -568,14 +695,28 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const confirmReopenDay = async () => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/reopen-day', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ date: todayDate }),
-      });
-      const json = await res.json();
-      setWorkspace(json.workspace);
-      await refreshAnalytics(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/reopen-day', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ date: todayDate }),
+          });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            await refreshAnalytics(json.workspace);
+            pushToast('Day reopened for corrections.', 'info');
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      const localRes = reopenDayLocalDemo(workspace, todayDate);
+      setWorkspace(localRes.workspace);
+      await refreshAnalytics(localRes.workspace);
       pushToast('Day reopened for corrections.', 'info');
       return;
     }
@@ -605,13 +746,26 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const updateSettings: CanteenContextValue['updateSettings'] = async (updates) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates),
-      });
-      const json = await res.json();
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/settings', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updates),
+          });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            pushToast('Settings saved.', 'success');
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      const nextWs = updateLocalDemoSettings(workspace, updates);
+      setWorkspace(nextWs);
       pushToast('Settings saved.', 'success');
       return;
     }
@@ -629,14 +783,30 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const addStaffMember: CanteenContextValue['addStaffMember'] = async (member) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch('/api/demo/members', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(member),
-      });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.error || 'Failed to add staff');
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch('/api/demo/members', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(member),
+          });
+          const hasJson = (res.headers.get('content-type') || '').toLowerCase().includes('application/json');
+          if (hasJson) {
+            const json = await res.json();
+            if (!res.ok) throw new Error(json.error || 'Failed to add staff');
+            setWorkspace(json.workspace);
+            pushToast(`Added ${member.name} (${member.role}).`, 'success');
+            return;
+          }
+        } catch (err: any) {
+          if (err && !(err instanceof TypeError) && !String(err.message || '').includes('JSON')) {
+            throw err;
+          }
+        }
+        demoBackendRef.current = 'local';
+      }
+      const nextWs = addLocalDemoMember(workspace, member);
+      setWorkspace(nextWs);
       pushToast(`Added ${member.name} (${member.role}).`, 'success');
       return;
     }
@@ -660,13 +830,24 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const toggleStaffActive = async (memberId: string, active: boolean) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch(`/api/demo/members/${memberId}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ active }),
-      });
-      const json = await res.json();
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch(`/api/demo/members/${memberId}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ active }),
+          });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      setWorkspace(toggleLocalDemoMember(workspace, memberId, active));
       return;
     }
     const target = workspace.members.find((m) => m.id === memberId);
@@ -682,9 +863,21 @@ export function CanteenProvider({ children }: { children: React.ReactNode }) {
   const removeStaffMember = async (memberId: string) => {
     if (!workspace) return;
     if (authMode === 'demo') {
-      const res = await fetch(`/api/demo/members/${memberId}`, { method: 'DELETE' });
-      const json = await res.json();
-      setWorkspace(json.workspace);
+      if (demoBackendRef.current === 'server') {
+        try {
+          const res = await fetch(`/api/demo/members/${memberId}`, { method: 'DELETE' });
+          if (isJsonResponse(res)) {
+            const json = await res.json();
+            setWorkspace(json.workspace);
+            pushToast('Staff member removed.', 'info');
+            return;
+          }
+        } catch {
+          // Fall back to local demo store
+        }
+        demoBackendRef.current = 'local';
+      }
+      setWorkspace(removeLocalDemoMember(workspace, memberId));
       pushToast('Staff member removed.', 'info');
       return;
     }
