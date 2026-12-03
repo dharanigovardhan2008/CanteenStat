@@ -1,0 +1,325 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Hardened Global Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'seatsyncpro@gmail.com';
+    }
+
+    function isParentCanteenOwner(canteenId) {
+      return isVerified()
+        && exists(/databases/$(database)/documents/canteens/$(canteenId))
+        && get(/databases/$(database)/documents/canteens/$(canteenId)).data.ownerId == request.auth.uid;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'canteenId', 'role', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'canteenId', 'role', 'createdAt'])
+        && data.uid is string && data.uid == request.auth.uid && data.uid.size() <= 128
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.canteenId is string && data.canteenId.size() <= 128
+        && data.role in ['owner', 'manager', 'cashier']
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidCanteen(data) {
+      return data.keys().hasAll(['id', 'name', 'ownerId', 'taxRate', 'defaultLowStockLevel', 'currency', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'name', 'campus', 'ownerId', 'taxRate', 'defaultLowStockLevel', 'currency', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && (!('campus' in data) || (data.campus is string && data.campus.size() <= 160))
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.taxRate is number && data.taxRate >= 0 && data.taxRate <= 50
+        && data.defaultLowStockLevel is number && data.defaultLowStockLevel >= 0 && data.defaultLowStockLevel <= 10000
+        && data.currency is string && data.currency.size() >= 1 && data.currency.size() <= 8
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidMember(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'uid', 'name', 'email', 'role', 'active', 'createdAt'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'uid', 'name', 'email', 'role', 'active', 'createdAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && data.role in ['owner', 'manager', 'cashier']
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidProduct(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'name', 'category', 'price', 'costPrice', 'type', 'stockQty', 'lowStockLevel', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'name', 'category', 'price', 'costPrice', 'type', 'stockQty', 'lowStockLevel', 'active', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && data.category is string && data.category.size() >= 1 && data.category.size() <= 60
+        && data.price is number && data.price >= 0 && data.price <= 100000
+        && data.costPrice is number && data.costPrice >= 0 && data.costPrice <= 100000
+        && data.type in ['DAILY', 'STOCK']
+        && data.stockQty is number && data.stockQty >= 0 && data.stockQty <= 100000
+        && data.lowStockLevel is number && data.lowStockLevel >= 0 && data.lowStockLevel <= 10000
+        && data.active is bool
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+
+    function isValidDailyMenuItem(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'date', 'productId', 'productName', 'producedQty', 'soldQty', 'remainingQty'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'date', 'productId', 'productName', 'producedQty', 'soldQty', 'remainingQty', 'suggestedQty', 'soldOutAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.date is string && data.date.size() == 10
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.producedQty is number && data.producedQty >= 0 && data.producedQty <= 100000
+        && data.soldQty is number && data.soldQty >= 0 && data.soldQty <= 100000
+        && data.remainingQty is number && data.remainingQty >= 0 && data.remainingQty <= 100000
+        && (!('suggestedQty' in data) || (data.suggestedQty is number && data.suggestedQty >= 0 && data.suggestedQty <= 100000))
+        && (!('soldOutAt' in data) || (data.soldOutAt is string && data.soldOutAt.size() <= 40));
+    }
+
+    function isValidBill(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'billNumber', 'date', 'paymentMode', 'subtotal', 'discount', 'taxAmount', 'total', 'itemCount', 'cashierUid', 'cashierName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'billNumber', 'date', 'paymentMode', 'subtotal', 'discount', 'taxAmount', 'total', 'itemCount', 'cashierUid', 'cashierName', 'createdAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.billNumber is string && data.billNumber.size() >= 1 && data.billNumber.size() <= 40
+        && data.date is string && data.date.size() == 10
+        && data.paymentMode in ['CASH', 'UPI']
+        && data.subtotal is number && data.subtotal >= 0 && data.subtotal <= 1000000
+        && data.discount is number && data.discount >= 0 && data.discount <= 1000000
+        && data.taxAmount is number && data.taxAmount >= 0 && data.taxAmount <= 1000000
+        && data.total is number && data.total >= 0 && data.total <= 1000000
+        && data.itemCount is number && data.itemCount >= 1 && data.itemCount <= 1000
+        && data.cashierUid is string && data.cashierUid.size() <= 128
+        && data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 120
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidBillItem(data, canteenId, billId) {
+      return data.keys().hasAll(['id', 'billId', 'canteenId', 'ownerId', 'productId', 'productName', 'productType', 'qty', 'unitPrice', 'lineTotal'])
+        && data.keys().hasOnly(['id', 'billId', 'canteenId', 'ownerId', 'productId', 'productName', 'productType', 'qty', 'unitPrice', 'lineTotal'])
+        && isValidId(data.id)
+        && data.billId is string && data.billId == billId
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.productType in ['DAILY', 'STOCK']
+        && data.qty is number && data.qty >= 1 && data.qty <= 1000
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 100000
+        && data.lineTotal is number && data.lineTotal >= 0 && data.lineTotal <= 1000000;
+    }
+
+    function isValidDayClosing(data, canteenId) {
+      return data.keys().hasAll(['date', 'canteenId', 'ownerId', 'status', 'totalBills', 'totalRevenue', 'totalItemsSold', 'totalWasteQty', 'totalWasteCost'])
+        && data.keys().hasOnly(['date', 'canteenId', 'ownerId', 'status', 'totalBills', 'totalRevenue', 'totalItemsSold', 'totalWasteQty', 'totalWasteCost', 'openedAt', 'closedAt'])
+        && data.date is string && data.date.size() == 10
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.status in ['OPEN', 'CLOSED']
+        && data.totalBills is number && data.totalBills >= 0 && data.totalBills <= 100000
+        && data.totalRevenue is number && data.totalRevenue >= 0 && data.totalRevenue <= 10000000
+        && data.totalItemsSold is number && data.totalItemsSold >= 0 && data.totalItemsSold <= 1000000
+        && data.totalWasteQty is number && data.totalWasteQty >= 0 && data.totalWasteQty <= 1000000
+        && data.totalWasteCost is number && data.totalWasteCost >= 0 && data.totalWasteCost <= 10000000
+        && (!('openedAt' in data) || (data.openedAt is string && data.openedAt.size() <= 40))
+        && (!('closedAt' in data) || (data.closedAt is string && data.closedAt.size() <= 40));
+    }
+
+    function isValidWasteRecord(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'date', 'productId', 'productName', 'producedQty', 'soldQty', 'wasteQty', 'wastePct', 'wasteCost', 'createdAt'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'date', 'productId', 'productName', 'producedQty', 'soldQty', 'wasteQty', 'wastePct', 'wasteCost', 'createdAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && data.date is string && data.date.size() == 10
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.producedQty is number && data.producedQty >= 0 && data.producedQty <= 100000
+        && data.soldQty is number && data.soldQty >= 0 && data.soldQty <= 100000
+        && data.wasteQty is number && data.wasteQty >= 0 && data.wasteQty <= 100000
+        && data.wastePct is number && data.wastePct >= 0 && data.wastePct <= 100
+        && data.wasteCost is number && data.wasteCost >= 0 && data.wasteCost <= 1000000
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    function isValidStockMovement(data, canteenId) {
+      return data.keys().hasAll(['id', 'canteenId', 'ownerId', 'productId', 'productName', 'movementType', 'qtyDelta', 'balanceAfter', 'createdAt'])
+        && data.keys().hasOnly(['id', 'canteenId', 'ownerId', 'productId', 'productName', 'movementType', 'qtyDelta', 'balanceAfter', 'referenceId', 'createdAt'])
+        && isValidId(data.id)
+        && data.canteenId is string && data.canteenId == canteenId
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId.size() <= 128
+        && isValidId(data.productId)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 100
+        && data.movementType in ['RESTOCK', 'SALE', 'ADJUSTMENT']
+        && data.qtyDelta is number && data.qtyDelta >= -100000 && data.qtyDelta <= 100000
+        && data.balanceAfter is number && data.balanceAfter >= 0 && data.balanceAfter <= 100000
+        && (!('referenceId' in data) || (data.referenceId is string && data.referenceId.size() <= 128))
+        && data.createdAt is string && data.createdAt.size() <= 40;
+    }
+
+    // --- Connection Probe ---
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // --- User Profiles (Strict PII Isolation) ---
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (userId == request.auth.uid || isBootstrappedAdmin());
+      allow create: if isVerified() && isValidId(userId) && userId == request.auth.uid && isValidUserProfile(incoming()) && incoming().role == 'owner';
+      allow update: if isVerified() && isValidId(userId) && userId == request.auth.uid
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().role == existing().role
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'canteenId']);
+      allow delete: if false;
+    }
+
+    // --- Canteens (Multi-Tenant Root) ---
+    match /canteens/{canteenId} {
+      allow get: if isVerified() && isValidId(canteenId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+      allow list: if isVerified() && existing().ownerId == request.auth.uid;
+      allow create: if isVerified() && isValidId(canteenId) && isValidCanteen(incoming()) && incoming().id == canteenId;
+      allow update: if isVerified() && isValidId(canteenId) && isValidCanteen(incoming())
+        && (existing().ownerId == request.auth.uid || isBootstrappedAdmin())
+        && incoming().id == existing().id
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'campus', 'taxRate', 'defaultLowStockLevel', 'currency', 'updatedAt']);
+      allow delete: if isVerified() && isValidId(canteenId) && existing().ownerId == request.auth.uid;
+
+      // --- Staff Members ---
+      match /members/{memberId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(memberId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(memberId) && isValidMember(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if isVerified() && isValidId(canteenId) && isValidId(memberId) && isValidMember(incoming(), canteenId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().canteenId == existing().canteenId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'active']);
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(memberId) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Products ---
+      match /products/{productId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(productId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(productId) && isValidProduct(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if isVerified() && isValidId(canteenId) && isValidId(productId) && isValidProduct(incoming(), canteenId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().canteenId == existing().canteenId
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'costPrice', 'type', 'stockQty', 'lowStockLevel', 'active', 'updatedAt'])
+          );
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(productId) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Daily Menus ---
+      match /dailyMenus/{menuId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(menuId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(menuId) && isValidDailyMenuItem(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if isVerified() && isValidId(canteenId) && isValidId(menuId) && isValidDailyMenuItem(incoming(), canteenId)
+          && existing().ownerId == request.auth.uid
+          && incoming().id == existing().id
+          && incoming().canteenId == existing().canteenId
+          && incoming().ownerId == existing().ownerId
+          && incoming().date == existing().date
+          && incoming().productId == existing().productId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['producedQty', 'soldQty', 'remainingQty', 'suggestedQty', 'soldOutAt']);
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(menuId) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Bills ---
+      match /bills/{billId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(billId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(billId) && isValidBill(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(billId) && existing().ownerId == request.auth.uid;
+
+        match /items/{itemId} {
+          allow get: if isVerified() && isValidId(canteenId) && isValidId(billId) && isValidId(itemId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+          allow list: if isVerified() && existing().ownerId == request.auth.uid;
+          allow create: if isVerified() && isValidId(canteenId) && isValidId(billId) && isValidId(itemId) && isValidBillItem(incoming(), canteenId, billId) && isParentCanteenOwner(canteenId);
+          allow update: if false;
+          allow delete: if isVerified() && isValidId(canteenId) && isValidId(billId) && isValidId(itemId) && existing().ownerId == request.auth.uid;
+        }
+      }
+
+      // --- Day Closings ---
+      match /dayClosings/{date} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(date) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(date) && isValidDayClosing(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if isVerified() && isValidId(canteenId) && isValidId(date) && isValidDayClosing(incoming(), canteenId)
+          && existing().ownerId == request.auth.uid
+          && incoming().date == existing().date
+          && incoming().canteenId == existing().canteenId
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'totalBills', 'totalRevenue', 'totalItemsSold', 'totalWasteQty', 'totalWasteCost', 'openedAt', 'closedAt']);
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(date) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Waste Records ---
+      match /wasteRecords/{recordId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(recordId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(recordId) && isValidWasteRecord(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(recordId) && existing().ownerId == request.auth.uid;
+      }
+
+      // --- Stock Movements ---
+      match /stockMovements/{movementId} {
+        allow get: if isVerified() && isValidId(canteenId) && isValidId(movementId) && (existing().ownerId == request.auth.uid || isBootstrappedAdmin());
+        allow list: if isVerified() && existing().ownerId == request.auth.uid;
+        allow create: if isVerified() && isValidId(canteenId) && isValidId(movementId) && isValidStockMovement(incoming(), canteenId) && isParentCanteenOwner(canteenId);
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(canteenId) && isValidId(movementId) && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "CanteenStat",
+  "description": "Billing, daily waste tracking, and statistical demand forecasting for college canteens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,231 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile linking a user to their active canteen and role.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 200 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "canteenId", "role", "createdAt"]
+    },
+    "Canteen": {
+      "title": "Canteen",
+      "description": "Multi-tenant college canteen workspace.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "campus": { "type": "string", "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taxRate": { "type": "number" },
+        "defaultLowStockLevel": { "type": "number" },
+        "currency": { "type": "string", "maxLength": 8 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "ownerId", "taxRate", "defaultLowStockLevel", "currency", "createdAt", "updatedAt"]
+    },
+    "CanteenMember": {
+      "title": "CanteenMember",
+      "description": "Staff member with role-based access to a canteen.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["owner", "manager", "cashier"] },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "canteenId", "ownerId", "uid", "name", "email", "role", "active", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Canteen product with DAILY (freshly prepared) or STOCK (packaged carry-forward) classification.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "price": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "type": { "type": "string", "enum": ["DAILY", "STOCK"] },
+        "stockQty": { "type": "number" },
+        "lowStockLevel": { "type": "number" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "canteenId", "ownerId", "name", "category", "price", "costPrice", "type", "stockQty", "lowStockLevel", "active", "createdAt", "updatedAt"]
+    },
+    "DailyMenuItem": {
+      "title": "DailyMenuItem",
+      "description": "Morning production entry for a DAILY item on a specific date.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 100 },
+        "producedQty": { "type": "number" },
+        "soldQty": { "type": "number" },
+        "remainingQty": { "type": "number" },
+        "suggestedQty": { "type": "number" },
+        "soldOutAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "canteenId", "ownerId", "date", "productId", "productName", "producedQty", "soldQty", "remainingQty"]
+    },
+    "Bill": {
+      "title": "Bill",
+      "description": "POS customer bill record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "billNumber": { "type": "string", "maxLength": 40 },
+        "date": { "type": "string", "maxLength": 10 },
+        "paymentMode": { "type": "string", "enum": ["CASH", "UPI"] },
+        "subtotal": { "type": "number" },
+        "discount": { "type": "number" },
+        "taxAmount": { "type": "number" },
+        "total": { "type": "number" },
+        "itemCount": { "type": "number" },
+        "cashierUid": { "type": "string", "maxLength": 128 },
+        "cashierName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "canteenId", "ownerId", "billNumber", "date", "paymentMode", "subtotal", "discount", "taxAmount", "total", "itemCount", "cashierUid", "cashierName", "createdAt"]
+    },
+    "BillItem": {
+      "title": "BillItem",
+      "description": "Line item belonging to a POS bill.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "billId": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 100 },
+        "productType": { "type": "string", "enum": ["DAILY", "STOCK"] },
+        "qty": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "lineTotal": { "type": "number" }
+      },
+      "required": ["id", "billId", "canteenId", "ownerId", "productId", "productName", "productType", "qty", "unitPrice", "lineTotal"]
+    },
+    "DayClosing": {
+      "title": "DayClosing",
+      "description": "End-of-day lock and summary totals for a canteen date.",
+      "type": "object",
+      "properties": {
+        "date": { "type": "string", "maxLength": 10 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] },
+        "totalBills": { "type": "number" },
+        "totalRevenue": { "type": "number" },
+        "totalItemsSold": { "type": "number" },
+        "totalWasteQty": { "type": "number" },
+        "totalWasteCost": { "type": "number" },
+        "openedAt": { "type": "string", "maxLength": 40 },
+        "closedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["date", "canteenId", "ownerId", "status", "totalBills", "totalRevenue", "totalItemsSold", "totalWasteQty", "totalWasteCost"]
+    },
+    "WasteRecord": {
+      "title": "WasteRecord",
+      "description": "Auto-calculated daily item waste record generated when closing a day.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 10 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 100 },
+        "producedQty": { "type": "number" },
+        "soldQty": { "type": "number" },
+        "wasteQty": { "type": "number" },
+        "wastePct": { "type": "number" },
+        "wasteCost": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "canteenId", "ownerId", "date", "productId", "productName", "producedQty", "soldQty", "wasteQty", "wastePct", "wasteCost", "createdAt"]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Inventory ledger entry for stock item restocks, sales, or adjustments.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "canteenId": { "type": "string", "maxLength": 128 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 100 },
+        "movementType": { "type": "string", "enum": ["RESTOCK", "SALE", "ADJUSTMENT"] },
+        "qtyDelta": { "type": "number" },
+        "balanceAfter": { "type": "number" },
+        "referenceId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "canteenId", "ownerId", "productId", "productName", "movementType", "qtyDelta", "balanceAfter", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Authenticated user profile isolated by UID."
+    },
+    "/canteens/{canteenId}": {
+      "schema": { "$ref": "#/entities/Canteen" },
+      "description": "Canteen tenant root document."
+    },
+    "/canteens/{canteenId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/CanteenMember" },
+      "description": "Staff accounts with RBAC roles."
+    },
+    "/canteens/{canteenId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Canteen products (DAILY and STOCK)."
+    },
+    "/canteens/{canteenId}/dailyMenus/{menuId}": {
+      "schema": { "$ref": "#/entities/DailyMenuItem" },
+      "description": "Daily menu production and sold-out tracking per product and date."
+    },
+    "/canteens/{canteenId}/bills/{billId}": {
+      "schema": { "$ref": "#/entities/Bill" },
+      "description": "POS customer bills."
+    },
+    "/canteens/{canteenId}/bills/{billId}/items/{itemId}": {
+      "schema": { "$ref": "#/entities/BillItem" },
+      "description": "Line items for each POS bill."
+    },
+    "/canteens/{canteenId}/dayClosings/{date}": {
+      "schema": { "$ref": "#/entities/DayClosing" },
+      "description": "Day open/closed lock and summary totals."
+    },
+    "/canteens/{canteenId}/wasteRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/WasteRecord" },
+      "description": "Auto-recorded daily waste records on Close Day."
+    },
+    "/canteens/{canteenId}/stockMovements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Audit ledger of STOCK item movements."
+    }
+  }
+}
